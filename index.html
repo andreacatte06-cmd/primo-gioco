@@ -82,6 +82,25 @@
     color: #fff; background: linear-gradient(180deg, #ff4b4b, #c4121f); border: 0; border-radius: 999px;
     cursor: pointer; box-shadow: 0 10px 30px rgba(255,40,40,.45); }
   #play:active { transform: scale(.96); }
+
+  /* --- schermata finale (dopo l'ultimo sacco) --- */
+  #end { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at center, rgba(10,10,15,.55), rgba(5,5,8,.92));
+    opacity: 0; transition: opacity .8s; pointer-events: none; }
+  #end.show { opacity: 1; pointer-events: auto; }
+  #end .card { max-width: 600px; margin: 20px; text-align: center; color: #fff; }
+  #end h2 { margin: 0; font-size: clamp(34px, 8vw, 62px); line-height: 1.02; font-weight: 900; text-transform: uppercase;
+    color: #ffd23f; text-shadow: 0 0 24px rgba(255,120,0,.75), 0 5px 0 rgba(0,0,0,.6); }
+  #end p { margin: 18px 0 0; font-size: 17px; font-weight: 700; color: #d6d8e2; }
+  /* piccolo tasto in basso, compare dopo un attimo */
+  #again { position: absolute; left: 50%; bottom: 34px; transform: translate(-50%, 12px);
+    padding: 10px 26px; font-size: 15px; font-weight: 900; letter-spacing: .12em; text-transform: uppercase;
+    color: #fff; background: linear-gradient(180deg, #ff4b4b, #c4121f); border: 0; border-radius: 999px;
+    cursor: pointer; box-shadow: 0 6px 18px rgba(255,40,40,.4);
+    opacity: 0; pointer-events: none; transition: opacity .5s, transform .5s; }
+  #again.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+  #again.show:active { transform: translate(-50%, 0) scale(.95); }
+
   #err { display: none; position: fixed; inset: 0; align-items: center; justify-content: center; color: #fff;
     text-align: center; padding: 30px; font-size: 18px; background: #0b0b0f; }
 </style>
@@ -106,9 +125,16 @@
   <h1>SACCO DA<br><span>BOXE</span></h1>
   <p>Clicca (o tocca) il sacco per colpirlo: <b>al centro</b> tiri un diretto, <b>sui lati</b> un gancio.</p>
   <p>Ogni colpo vale <b>+1</b>. I <b>bersagli luminosi</b> valgono <b>+3</b>, ma spariscono in fretta.</p>
-  <p>Svuota la barra della vita e <b>rompi il sacco</b>!</p>
+  <p>Svuota la barra della vita e <b>rompi tutti e 5 i sacchi</b>!</p>
   <button id="play">INIZIA</button>
 </div></div>
+<div id="end">
+  <div class="card">
+    <h2>Hai rotto tutti<br>i sacchi da boxe</h2>
+    <p id="endStats"></p>
+  </div>
+  <button id="again">Gioca ancora</button>
+</div>
 <div id="err">Non riesco a caricare il gioco.<br>Controlla di essere connesso a internet e ricarica la pagina.</div>
 
 <script type="module">
@@ -124,6 +150,16 @@ const ATTESA_MIN = 1.4;         // attesa minima tra un bersaglio e l'altro (s)
 const ATTESA_MAX = 3.2;         // attesa massima (s)
 const VITA_PRIMO_SACCO = 40;    // vita del primo sacco
 const AUMENTO_VITA = 1.5;       // ogni nuovo sacco ha questa volta in più di vita
+const NUMERO_SACCHI = 5;        // dopo aver rotto questi sacchi la partita finisce
+// colore di ogni sacco, in ordine: ognuno è diverso e più scuro del precedente
+// ("luce" scurisce tutto il sacco, anche le fasce nere e le scritte)
+const COLORI_SACCHI = [
+  { nome: 'rosso', colore: '#a3141b', luce: 1.00 },
+  { nome: 'blu',   colore: '#1d3b8f', luce: 0.86 },
+  { nome: 'viola', colore: '#4a1868', luce: 0.72 },
+  { nome: 'verde', colore: '#0b3a1a', luce: 0.60 },
+  { nome: 'nero',  colore: '#18181d', luce: 0.50 },
+];
 
 // =====================================================================
 //  SCENA, CAMERA, RENDERER
@@ -168,9 +204,15 @@ function noise(ctx, w, h, amount, alpha = 1) {
   ctx.putImageData(img, 0, 0);
 }
 
-const leatherTex = canvasTex(1024, 1024, (g, w, h) => {
+// rende un colore più scuro: shade('#a3141b', 0.77) -> lo stesso rosso al 77%
+function shade(hex, k) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgb(${((n >> 16) & 255) * k | 0},${((n >> 8) & 255) * k | 0},${(n & 255) * k | 0})`;
+}
+// disegna il cuoio del sacco con il colore "base" (si usa di nuovo per ogni sacco nuovo)
+function drawLeather(g, w, h, base) {
   const grd = g.createLinearGradient(0, 0, 0, h);
-  grd.addColorStop(0, '#7d0d12'); grd.addColorStop(0.5, '#a3141b'); grd.addColorStop(1, '#7a0c11');
+  grd.addColorStop(0, shade(base, 0.77)); grd.addColorStop(0.5, base); grd.addColorStop(1, shade(base, 0.75));
   g.fillStyle = grd; g.fillRect(0, 0, w, h);
   noise(g, w, h, 22);
   g.strokeStyle = 'rgba(255,215,200,.55)'; g.lineWidth = 3; g.setLineDash([10, 9]);
@@ -193,7 +235,8 @@ const leatherTex = canvasTex(1024, 1024, (g, w, h) => {
   for (const x of [0, 0.5, 1]) g.fillText('HEAVY BAG', x * w, 0.15 * h);
   g.fillStyle = '#ff3b3b';
   for (const x of [0.25, 0.75]) g.fillText('PRO BOXING', x * w, 0.85 * h);
-});
+}
+const leatherTex = canvasTex(1024, 1024, (g, w, h) => drawLeather(g, w, h, COLORI_SACCHI[0].colore));
 const leatherBump = canvasTex(512, 512, (g, w, h) => {
   g.fillStyle = '#808080'; g.fillRect(0, 0, w, h); noise(g, w, h, 70);
 }, 1, 1, false);
@@ -235,28 +278,6 @@ const posterTex = canvasTex(512, 768, (g, w, h) => {
 const sandTex = canvasTex(256, 256, (g, w, h) => {
   g.fillStyle = '#c9a46a'; g.fillRect(0, 0, w, h); noise(g, w, h, 50);
 }, 3, 3);
-
-// strappo nel cuoio (bordo frastagliato con sabbia dentro)
-const tearTex = canvasTex(256, 200, (g, w, h) => {
-  g.clearRect(0, 0, w, h);
-  const pts = [];
-  for (let i = 0; i < 26; i++) {
-    const a = i / 26 * Math.PI * 2;
-    const r = (0.36 + Math.random() * 0.14) * (i % 2 ? 0.75 : 1);
-    pts.push([w / 2 + Math.cos(a) * r * w * 0.95, h / 2 + Math.sin(a) * r * h * 0.55]);
-  }
-  g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath();
-  g.fillStyle = '#e9d3a8'; g.fill();                 // bordo chiaro sfilacciato
-  g.save(); g.translate(w / 2, h / 2); g.scale(0.78, 0.7); g.translate(-w / 2, -h / 2);
-  g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath();
-  const sg = g.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, w * 0.4);
-  sg.addColorStop(0, '#5a4024'); sg.addColorStop(0.6, '#a07a45'); sg.addColorStop(1, '#2a1a10');
-  g.fillStyle = sg; g.fill();
-  g.restore();
-  g.strokeStyle = 'rgba(40,10,10,.9)'; g.lineWidth = 3;
-  g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.stroke();
-}, 1, 1);
-tearTex.wrapS = tearTex.wrapT = THREE.ClampToEdgeWrapping;
 
 // =====================================================================
 //  PALESTRA
@@ -315,16 +336,18 @@ const pivot = new THREE.Group();
 pivot.position.set(0, PIVOT_Y, 0);
 scene.add(pivot);
 
-const bagGeo = new THREE.CylinderGeometry(BAG_R, BAG_R, BAG_H, 72, 30, false);
-{ // bordi leggermente arrotondati
-  const p = bagGeo.attributes.position;
+// bordi leggermente arrotondati (si usa sia per il sacco intero sia per le due metà)
+function roundBagEdges(geo) {
+  const p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const y = p.getY(i) / (BAG_H / 2);
     const k = 1 - 0.07 * Math.pow(Math.abs(y), 8);
     p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k);
   }
-  bagGeo.computeVertexNormals();
+  geo.computeVertexNormals();
 }
+const bagGeo = new THREE.CylinderGeometry(BAG_R, BAG_R, BAG_H, 72, 30, false);
+roundBagEdges(bagGeo);
 const BAG_ORIG = Float32Array.from(bagGeo.attributes.position.array);
 const BAG_NORM = Float32Array.from(bagGeo.attributes.normal.array);
 const leatherMat = new THREE.MeshStandardMaterial({ map: leatherTex, bumpMap: leatherBump, bumpScale: 1.2, roughness: 0.5 });
@@ -731,17 +754,29 @@ const flashEl = document.getElementById('flash');
 const hpFill = document.getElementById('hpFill'), hpGhost = document.getElementById('hpGhost');
 const hpLbl = document.getElementById('hpLbl'), hpNum = document.getElementById('hpNum');
 const bannerEl = document.getElementById('banner');
+const hintEl = document.getElementById('hint');
+const endEl = document.getElementById('end'), againBtn = document.getElementById('again');
+
+// colore del sacco attuale (dalla lista COLORI_SACCHI)
+function coloreSacco() { return COLORI_SACCHI[Math.min(bagLevel, COLORI_SACCHI.length) - 1]; }
+
+// ridipinge il cuoio con il colore del sacco attuale
+function paintBag() {
+  const c = leatherTex.image;
+  drawLeather(c.getContext('2d'), c.width, c.height, coloreSacco().colore);
+  leatherTex.needsUpdate = true;   // dice a Three.js di ricaricare il disegno
+}
 
 function updateHP() {
   const k = Math.max(0, bagHP) / bagMax;
   hpFill.style.width = (k * 100) + '%';
   hpGhost.style.width = (k * 100) + '%';
   hpFill.className = k > 0.5 ? '' : k > 0.25 ? 'mid' : 'low';
-  hpLbl.textContent = 'SACCO ' + bagLevel;
+  hpLbl.textContent = 'SACCO ' + bagLevel + '/' + NUMERO_SACCHI;
   hpNum.textContent = Math.max(0, bagHP) + ' / ' + bagMax;
-  // il cuoio si scurisce man mano che il sacco si rovina
-  const dmg = 1 - k;
-  leatherMat.color.setRGB(1 - 0.32 * dmg, 1 - 0.4 * dmg, 1 - 0.4 * dmg);
+  // il cuoio si scurisce man mano che il sacco si rovina, e ogni sacco nuovo è più scuro
+  const dmg = 1 - k, luce = coloreSacco().luce;
+  leatherMat.color.setRGB((1 - 0.32 * dmg) * luce, (1 - 0.4 * dmg) * luce, (1 - 0.4 * dmg) * luce);
 }
 
 function addScore(n, isCrit) {
@@ -854,6 +889,16 @@ function emitSand(pos, normal, n, spread = 0.15, speed = 0.45) {
     sCol[k * 3] = c.r; sCol[k * 3 + 1] = c.g; sCol[k * 3 + 2] = c.b;
   }
 }
+// tutta la sabbia che c'era dentro il sacco: n granelli sparsi dentro il cilindro
+const _sp = new THREE.Vector3(), _sn = new THREE.Vector3();
+function dumpSand(center, n) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * BAG_R * 0.85;
+    _sp.set(center.x + Math.sin(a) * r, center.y + (Math.random() - 0.5) * BAG_H * 0.9, center.z + Math.cos(a) * r);
+    _sn.set(Math.sin(a), 0.1, Math.cos(a));
+    emitSand(_sp, _sn, 1, 0.25, 0.5 * r / BAG_R + 0.05);
+  }
+}
 
 // mucchio di sabbia: mezza sfera schiacciata che cresce
 const pileGeo = new THREE.SphereGeometry(1, 48, 18, 0, Math.PI * 2, 0, Math.PI / 2);
@@ -872,7 +917,7 @@ const pile = new THREE.Mesh(pileGeo,
 pile.receiveShadow = true;
 pile.visible = false;
 scene.add(pile);
-const pileState = { r: 0, h: 0, n: 0 };
+const pileState = { r: 0, h: 0 };
 function pileTopAt(x, z) {
   if (!pile.visible || pileState.r <= 0) return 0;
   const d = Math.hypot(x - pile.position.x, z - pile.position.z) / pileState.r;
@@ -886,13 +931,7 @@ function updateSand(dt) {
     sPos[k * 3 + 1] += sVel[k * 3 + 1] * dt;
     sPos[k * 3 + 2] += sVel[k * 3 + 2] * dt;
     if (sPos[k * 3 + 1] <= pileTopAt(sPos[k * 3], sPos[k * 3 + 2]) + 0.004) {
-      if (bagState === 'broken' && pile.visible) {
-        const a = pileState.n < 30 ? 0.2 : 0.01;
-        pile.position.x += (sPos[k * 3] - pile.position.x) * a;
-        pile.position.z += (sPos[k * 3 + 2] - pile.position.z) * a;
-        pileState.n++;
-      }
-      sAlive[k] = 0; sPos[k * 3 + 1] = -50;
+      sAlive[k] = 0; sPos[k * 3 + 1] = -50;   // il granello è arrivato a terra (o sul mucchio)
     }
   }
   sGeo.attributes.position.needsUpdate = true;
@@ -900,53 +939,142 @@ function updateSand(dt) {
 }
 
 // =====================================================================
-//  ROTTURA DEL SACCO
+//  LE DUE METÀ DEL SACCO ROTTO
 // =====================================================================
-const brk = { t: 0, tear: null, tearLocal: null, tearNormal: null, emit: 0, leaveT: 0, arriveT: 0, pileFade: -1 };
+const halves = [];             // le due metà che cadono a terra
+let halvesTex = null;          // copia del disegno del cuoio usata dalle metà
+const HALF_FALL = 0.7;         // secondi che una metà impiega a cadere a terra
+const HALF_REST_Y = BAG_R;     // sdraiata sul fianco, il suo asse sta a questa altezza
+const _hq = new THREE.Quaternion(), _hq2 = new THREE.Quaternion(), _hax = new THREE.Vector3();
+const DOWN = new THREE.Vector3(0, -1, 0);
 
-function breakBag(contactLocal, normalLocal) {
+// mezzo cilindro: parte dall'angolo "start" e fa mezzo giro (Math.PI)
+function makeHalfGeo(start) {
+  const geo = new THREE.CylinderGeometry(BAG_R, BAG_R, BAG_H, 36, 16, false, start, Math.PI);
+  roundBagEdges(geo);
+  // il disegno del cuoio deve continuare da dove era sul sacco intero
+  const uv = geo.attributes.uv, base = start / (Math.PI * 2);
+  for (let i = 0; i < uv.count; i++) uv.setX(i, base + uv.getX(i) * 0.5);
+  return geo;
+}
+
+function splitBag(c0) {
+  removeHalves();
+  const phiF = frontPhi();                          // da che parte del sacco sta il pugile
+  const q0 = bag.getWorldQuaternion(new THREE.Quaternion());
+  const yaw = Math.atan2(camera.position.x - c0.x, camera.position.z - c0.z) - phiF;
+  // copia del cuoio: così le metà restano del loro colore anche quando arriva il sacco nuovo
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 512;
+  cv.getContext('2d').drawImage(leatherTex.image, 0, 0, 512, 512);
+  halvesTex = new THREE.CanvasTexture(cv);
+  halvesTex.colorSpace = THREE.SRGBColorSpace;
+  halvesTex.wrapS = halvesTex.wrapT = THREE.RepeatWrapping;
+  halvesTex.anisotropy = 8;
+  for (const side of [1, -1]) {                     // +1 = metà destra, -1 = metà sinistra
+    const start = side > 0 ? phiF : phiF + Math.PI; // il taglio passa proprio davanti al pugile
+    const geo = makeHalfGeo(start);
+    const outer = leatherMat.clone(); outer.map = halvesTex; outer.transparent = true;
+    const cap = capMat.clone(); cap.transparent = true;
+    const inner = new THREE.MeshStandardMaterial({ map: sandTex, color: 0x5e4c38, roughness: 1,
+      side: THREE.BackSide, transparent: true });  // l'interno, sporco di sabbia
+    const obj = new THREE.Group();
+    for (const m of [new THREE.Mesh(geo, [outer, cap, cap]), new THREE.Mesh(geo, inner)]) {
+      m.castShadow = true; m.receiveShadow = true; obj.add(m);
+    }
+    obj.position.copy(c0); obj.quaternion.copy(q0);
+    scene.add(obj);
+    const mid = start + Math.PI / 2;               // direzione "verso fuori" di questa metà
+    const out = new THREE.Vector3(Math.sin(mid), 0, Math.cos(mid)).applyAxisAngle(UP, yaw);
+    halves.push({ obj, geo, mats: [outer, cap, inner], side, c0: c0.clone(), q0, yaw, phiF, out,
+      spin: 0.12 + Math.random() * 0.2, t: 0, emit: 0, landed: false });
+  }
+}
+
+function removeHalves() {
+  for (const h of halves) {
+    scene.remove(h.obj);
+    h.geo.dispose();
+    for (const m of h.mats) m.dispose();
+  }
+  halves.length = 0;
+  if (halvesTex) { halvesTex.dispose(); halvesTex = null; }
+}
+
+function updateHalves(dt) {
+  for (const h of halves) {
+    h.t += dt;
+    const u = Math.min(1, h.t / HALF_FALL);
+    let tilt = Math.PI / 2 * u * u;                              // si inclina verso fuori...
+    let y = h.c0.y + (HALF_REST_Y - h.c0.y) * u * u;             // ...e cade sempre più veloce
+    const off = 0.05 * Math.min(1, h.t / 0.08) + 0.62 * Math.pow(u, 1.4);   // si allontana dall'altra metà
+    if (u >= 1) {
+      if (!h.landed) {   // tocca terra: sbuffo di sabbia, tonfo e scossone
+        h.landed = true;
+        emitSand(_sp.set(h.obj.position.x, 0.05, h.obj.position.z), UP, 45, 0.7, 0.9);
+        if (h.side > 0) { sfx.thud(true); shake = Math.max(shake, 0.03); }
+      }
+      const t2 = h.t - HALF_FALL;                                // piccolo rimbalzo
+      const b = Math.abs(Math.sin(t2 * 13)) * Math.exp(-t2 * 7);
+      y += 0.05 * b; tilt -= 0.12 * b;
+    } else {
+      // mentre cade perde ancora un po' di sabbia
+      h.emit += dt * 300 * (1 - u);
+      const n = Math.floor(h.emit); h.emit -= n;
+      if (n) emitSand(h.obj.position, DOWN, n, 0.25, 0.2);
+    }
+    // rotazione: si piega lungo la linea del taglio, più un piccolo giro su sé stessa
+    _hax.set(Math.sin(h.phiF), 0, Math.cos(h.phiF));
+    _hq.setFromAxisAngle(_hax, -h.side * tilt);
+    _hq2.setFromAxisAngle(UP, h.yaw + h.side * h.spin * u).multiply(_hq);
+    h.obj.quaternion.copy(h.q0).slerp(_hq2, Math.min(1, h.t / 0.2));
+    h.obj.position.set(h.c0.x + h.out.x * off, y, h.c0.z + h.out.z * off);
+  }
+}
+
+// =====================================================================
+//  ROTTURA DEL SACCO: si spacca a metà e cade a terra con la sabbia
+// =====================================================================
+const brk = { t: 0, emit: 0, leaveT: 0, arriveT: 0, pileFade: -1, c0: new THREE.Vector3() };
+const DURATA_ROTTURA = 2.8;    // secondi prima che arrivi il sacco nuovo (o la schermata finale)
+let againTimer = 0;
+
+function breakBag() {
   bagState = 'broken';
   brk.t = 0; brk.emit = 0;
-  const phi = Math.atan2(contactLocal.x, contactLocal.z);
-  brk.tearLocal = new THREE.Vector3(Math.sin(phi) * BAG_R * 0.99, contactLocal.y, Math.cos(phi) * BAG_R * 0.99);
-  brk.tearNormal = normalLocal.clone();
-  brk.tear = bagPatch(phi, contactLocal.y, 0.27, 0.2, tearTex, 0.004);
-  brk.tear.scale.set(1, 0.2, 1);
   for (const t of [...targets]) removeTarget(t);
   bag.updateWorldMatrix(true, false);
-  const tw = bag.localToWorld(brk.tearLocal.clone());
-  const nw = brk.tearNormal.clone().transformDirection(bag.matrixWorld);
-  pile.position.set(tw.x + nw.x * 0.25, 0, tw.z + nw.z * 0.25);
+  bag.getWorldPosition(brk.c0);              // il centro del sacco in questo momento
+  splitBag(brk.c0);                          // al posto del sacco intero compaiono le due metà
+  bag.visible = false;
+  pile.position.set(brk.c0.x, 0, brk.c0.z);  // il mucchio di sabbia si forma proprio sotto
   pile.visible = true; pile.material.opacity = 1;
-  pileState.r = 0.001; pileState.h = 0.001; pileState.n = 0;
+  pileState.r = 0.001; pileState.h = 0.001;
+  pile.scale.setScalar(0.001);
   brk.pileFade = -1;
-  banner('SACCO DISTRUTTO!', 'Sta perdendo la sabbia…');
+  banner('SACCO DISTRUTTO!', bagLevel >= NUMERO_SACCHI ? "Era l'ultimo!" : 'Spaccato a metà!');
   sfx.rip(); sfx.hiss();
-  swing.vx += 0.5;
+  swing.vx += 0.3;                           // le cinghie rimaste vuote dondolano
 }
 
 function updateBreak(dt) {
   if (bagState === 'broken') {
     brk.t += dt;
     const t = brk.t;
-    // lo strappo si apre
-    const open = Math.min(1, t / 0.35);
-    brk.tear.scale.set(1, 0.2 + 0.8 * open, 1);
-    // getto di sabbia (forte all'inizio, poi cala)
-    bag.updateWorldMatrix(true, false);
-    const tw = bag.localToWorld(brk.tearLocal.clone());
-    const nw = brk.tearNormal.clone().transformDirection(bag.matrixWorld);
-    tw.addScaledVector(nw, 0.01);
-    brk.emit += dt * 1700 * Math.exp(-t / 1.8);
-    const n = Math.floor(brk.emit); brk.emit -= n;
-    if (n > 0) emitSand(tw, nw, n, 0.12, 0.6 * Math.exp(-t / 2.5) + 0.12);
-    // il mucchio cresce, il sacco si svuota
-    const g = 1 - Math.exp(-t / 1.4);
-    pileState.r = 0.05 + 0.4 * g; pileState.h = 0.01 + 0.16 * g;
+    // tutta la sabbia esce di colpo dal sacco aperto
+    if (t < 0.25) {
+      brk.emit += dt * 10000;
+      const n = Math.floor(brk.emit); brk.emit -= n;
+      dumpSand(brk.c0, n);
+    }
+    // il mucchio cresce quando la sabbia arriva a terra
+    const g = t < 0.4 ? 0 : 1 - Math.exp(-(t - 0.4) / 0.5);
+    pileState.r = 0.001 + 0.62 * g; pileState.h = 0.001 + 0.3 * g;
     pile.scale.set(pileState.r, pileState.h, pileState.r);
-    const deflate = 1 - Math.exp(-t / 1.7);
-    bag.scale.set(1 - 0.13 * deflate, 1 - 0.035 * deflate, 1 - 0.13 * deflate);
-    if (t > 4.8) { bagState = 'leaving'; brk.leaveT = 0; sfx.chain(); }
+    if (t > DURATA_ROTTURA) {
+      if (bagLevel >= NUMERO_SACCHI) gameOver();       // era l'ultimo sacco: fine partita
+      else { bagState = 'leaving'; brk.leaveT = 0; sfx.chain(); }
+    }
   } else if (bagState === 'leaving') {
     brk.leaveT += dt;
     const u = Math.min(1, brk.leaveT / 0.8);
@@ -960,31 +1088,70 @@ function updateBreak(dt) {
     pivot.position.y = PIVOT_Y + 2.8 * (1 - e);
     if (u >= 1) { pivot.position.y = PIVOT_Y; bagState = 'ok'; nextTargetIn = 1.2; swing.vx += 0.12; }
   }
-  // il mucchio di sabbia sparisce piano piano quando arriva il nuovo sacco
+  // il mucchio di sabbia e le due metà spariscono piano piano quando arriva il nuovo sacco
   if (brk.pileFade >= 0) {
     brk.pileFade += dt;
     const k = Math.min(1, brk.pileFade / 1.6);
     pile.material.opacity = 1 - k;
     pile.scale.y = pileState.h * (1 - k);
-    if (k >= 1) { pile.visible = false; brk.pileFade = -1; pileState.r = 0; }
+    for (const h of halves) {
+      for (const m of h.mats) m.opacity = 1 - k;
+      for (const m of h.obj.children) m.castShadow = k < 0.4;
+    }
+    if (k >= 1) { pile.visible = false; brk.pileFade = -1; pileState.r = 0; removeHalves(); }
   }
 }
 
-function resetBag() {
-  bag.remove(brk.tear); brk.tear.geometry.dispose(); brk.tear.material.dispose(); brk.tear = null;
+// prepara un sacco intero (del livello attuale) e lo fa scendere dall'alto
+function bringNewBag() {
+  bag.visible = true;
   bag.scale.set(1, 1, 1);
   dents = [];
   bagGeo.attributes.position.array.set(BAG_ORIG); bagGeo.attributes.position.needsUpdate = true;
   bagGeo.attributes.normal.array.set(BAG_NORM); bagGeo.attributes.normal.needsUpdate = true;
   swing.ax = swing.az = swing.ay = swing.vx = swing.vz = swing.vy = 0;
-  bagLevel++;
-  bagMax = Math.round(bagMax * AUMENTO_VITA);
   bagHP = bagMax;
+  paintBag();                                // colore nuovo, più scuro
   updateHP();
+  pivot.position.y = PIVOT_Y + 2.8;          // parte da sopra, fuori dallo schermo
   bagState = 'arriving'; brk.arriveT = 0;
   brk.pileFade = 0;
-  banner('SACCO ' + bagLevel, 'Più resistente: ' + bagMax + ' di vita');
+  banner('SACCO ' + bagLevel + '/' + NUMERO_SACCHI, 'Sacco ' + coloreSacco().nome + ' · ' + bagMax + ' di vita');
   sfx.chain();
+}
+
+// sacco successivo: più resistente
+function resetBag() {
+  bagLevel++;
+  bagMax = Math.round(bagMax * AUMENTO_VITA);
+  bringNewBag();
+}
+
+// =====================================================================
+//  FINE PARTITA E "GIOCA ANCORA"
+// =====================================================================
+function gameOver() {
+  bagState = 'over';                         // il gioco si ferma: non si può più tirare
+  document.getElementById('endStats').textContent = `Danni totali ${score} · Colpi ${hits} · Critici ${crits}`;
+  hintEl.style.display = 'none';             // in basso ci va il tasto
+  endEl.style.display = 'flex';
+  void endEl.offsetWidth;                    // trucco per far partire la dissolvenza
+  endEl.classList.add('show');
+  sfx.win();
+  againTimer = setTimeout(() => againBtn.classList.add('show'), 1500);   // il tasto arriva dopo
+}
+
+function restartGame() {
+  clearTimeout(againTimer);
+  againBtn.classList.remove('show');
+  endEl.classList.remove('show');
+  setTimeout(() => { if (bagState !== 'over') endEl.style.display = 'none'; }, 800);
+  hintEl.style.display = '';
+  score = 0; hits = 0; crits = 0;
+  scoreEl.textContent = '0';
+  statsEl.textContent = 'Colpi 0 · Critici 0';
+  bagLevel = 1; bagMax = VITA_PRIMO_SACCO;
+  bringNewBag();                             // torna il primo sacco, quello rosso
 }
 
 // =====================================================================
@@ -1065,13 +1232,24 @@ const sfx = {
   hiss() {
     if (!actx) return;
     const t = actx.currentTime;
-    const n = actx.createBufferSource(); n.buffer = noiseBuf(4);
-    const f = actx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 3200; f.Q.value = 0.5;
+    const n = actx.createBufferSource(); n.buffer = noiseBuf(2);
+    const f = actx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2400; f.Q.value = 0.5;
     const g = actx.createGain();
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.22, t + 0.1);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 3.8);
+    g.gain.exponentialRampToValueAtTime(0.3, t + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.9);
     n.connect(f).connect(g).connect(actx.destination); n.start(t);
+  },
+  win() {   // piccola fanfara di fine partita
+    if (!actx) return;
+    const t = actx.currentTime;
+    [523, 659, 784, 1047].forEach((fr, i) => {
+      const o = actx.createOscillator(), g = actx.createGain();
+      const t0 = t + i * 0.14;
+      o.type = 'triangle'; o.frequency.value = fr;
+      env(g, t0, 0.2, 0.01, i === 3 ? 0.9 : 0.22);
+      o.connect(g).connect(actx.destination); o.start(t0); o.stop(t0 + 1.1);
+    });
   },
   chain() {
     if (!actx) return;
@@ -1089,12 +1267,12 @@ const sfx = {
 //  COLPO: cosa succede quando il guantone tocca il sacco
 // =====================================================================
 function impact(g) {
+  if (bagState !== 'ok') return;   // il sacco si è appena spaccato: il pugno va a vuoto
   bag.updateWorldMatrix(true, false);
   const hit = g.hit;
   const p = bag.localToWorld(g.contactLocal.clone());
   const n = g.normalLocal.clone().transformDirection(bag.matrixWorld);
-  const scoring = bagState === 'ok';
-  const crit = scoring && hit.target !== null && !hit.target.claimed;
+  const crit = hit.target !== null && !hit.target.claimed;
   if (crit) { hit.target.claimed = true; if (!hit.target.dying) hit.target.dying = 0.0001; }
 
   // spinta sul sacco: i diretti lo spingono indietro, i ganci di lato e lo fanno girare
@@ -1108,11 +1286,6 @@ function impact(g) {
 
   dents.push({ p: g.contactLocal.clone(), s: crit ? 0.075 : (g.type === 'hook' ? 0.06 : 0.05), r: crit ? 0.13 : 0.1, t: 0 });
 
-  if (!scoring) {   // sacco già rotto: niente punti, solo un po' di sabbia
-    emitSand(p, n, 25, 0.3, 0.8);
-    shake = 0.02; sfx.thud(false);
-    return;
-  }
   const pts = crit ? PUNTI_CRITICO : PUNTI_COLPO;
   bagHP -= pts;
   if (crit) {
@@ -1138,7 +1311,7 @@ function impact(g) {
   updateHP();
   if (bagHP <= 0) {
     shake = 0.07; hitstop = 0.12; fovKick = 4;
-    breakBag(g.contactLocal, g.normalLocal);
+    breakBag();
   }
 }
 
@@ -1237,6 +1410,12 @@ document.getElementById('play').addEventListener('click', () => {
   document.getElementById('start').style.display = 'none';
 });
 
+againBtn.addEventListener('click', () => {
+  audioInit();
+  if (actx && actx.state === 'suspended') actx.resume();
+  restartGame();
+});
+
 // =====================================================================
 //  RIDIMENSIONAMENTO (telefono in verticale o computer)
 // =====================================================================
@@ -1293,9 +1472,11 @@ function loop() {
 
   updateDents(dt);
   updateBreak(dt);
+  updateHalves(dt);
   if (started) updateTargets(dt, time);
   updateBody();
-  const koTarget = (bagState === 'broken' && brk.t > 0.35) ? 1 : 0;
+  // dopo la rottura (e nella schermata finale) la camera guarda giù, verso le metà e la sabbia
+  const koTarget = ((bagState === 'broken' && brk.t > 0.3) || bagState === 'over') ? 1 : 0;
   view.ko += (koTarget - view.ko) * (1 - Math.exp(-dt * 3));
   shake *= Math.exp(-dt * 14);
   fovKick *= Math.exp(-dt * 10);
@@ -1313,7 +1494,8 @@ function loop() {
 }
 loop();
 window.__boxe = { get score() { return score; }, get hp() { return bagHP; }, set hp(v) { bagHP = v; updateHP(); },
-  get state() { return bagState; }, get gloves() { return gloves; }, targets, spawnTarget, bag, camera, punchAt };
+  get state() { return bagState; }, get level() { return bagLevel; }, get gloves() { return gloves; },
+  targets, spawnTarget, bag, camera, punchAt, halves };
 </script>
 <script>
   // se dopo qualche secondo il gioco non è partito (es. niente internet), mostra un messaggio
