@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Sacco da Boxe</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🥊</text></svg>">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0b0f;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  canvas { display: block; cursor: crosshair; }
+
+  /* --- punteggio in alto --- */
+  #hud { position: fixed; top: 14px; left: 0; right: 0; display: flex; justify-content: center; pointer-events: none; }
+  #scoreBox { min-width: 190px; padding: 10px 26px 12px; text-align: center; border-radius: 18px;
+    background: rgba(12, 12, 18, .62); border: 1.5px solid rgba(255,255,255,.14);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); box-shadow: 0 8px 30px rgba(0,0,0,.45); }
+  #scoreBox .lbl { font-size: 13px; font-weight: 800; letter-spacing: .32em; color: #ff5a5a; }
+  #score { font-size: 54px; line-height: 1; font-weight: 900; color: #fff; font-variant-numeric: tabular-nums;
+    text-shadow: 0 3px 0 rgba(0,0,0,.35); transition: transform .08s; }
+  #score.bump { transform: scale(1.18); }
+  #score.crit { color: #ffd23f; text-shadow: 0 0 18px rgba(255,170,0,.8); }
+  #stats { margin-top: 4px; font-size: 13px; font-weight: 700; color: #c9ccda; }
+
+  /* --- numeri che volano --- */
+  #pops { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  .pop { position: absolute; transform: translate(-50%, -50%); font-weight: 900; white-space: nowrap;
+    animation: popUp .9s ease-out forwards; text-shadow: 0 3px 0 rgba(0,0,0,.45); }
+  .pop.n { font-size: 34px; color: #fff; }
+  .pop.c { font-size: 44px; color: #ffd23f; text-shadow: 0 0 16px rgba(255,140,0,.9), 0 3px 0 rgba(0,0,0,.5); animation-duration: 1.2s; }
+  .pop.c small { display: block; font-size: 20px; letter-spacing: .18em; color: #fff; text-align: center; }
+  @keyframes popUp {
+    0%   { opacity: 0; transform: translate(-50%, -30%) scale(.6); }
+    15%  { opacity: 1; transform: translate(-50%, -60%) scale(1.15); }
+    30%  { transform: translate(-50%, -75%) scale(1); }
+    100% { opacity: 0; transform: translate(-50%, -190%) scale(1); }
+  }
+
+  /* --- lampo per il colpo critico --- */
+  #flash { position: fixed; inset: 0; pointer-events: none; opacity: 0;
+    background: radial-gradient(ellipse at center, rgba(255,200,60,0) 40%, rgba(255,140,0,.55) 100%); }
+  #flash.on { animation: flash .35s ease-out; }
+  @keyframes flash { 0% { opacity: 1; } 100% { opacity: 0; } }
+
+  #hint { position: fixed; bottom: 16px; left: 0; right: 0; text-align: center; pointer-events: none;
+    font-size: 14px; font-weight: 700; color: rgba(255,255,255,.55); }
+
+  /* --- schermata iniziale --- */
+  #start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at center, rgba(10,10,15,.55), rgba(5,5,8,.92)); }
+  #start .card { max-width: 420px; margin: 20px; text-align: center; color: #fff; }
+  #start h1 { margin: 0 0 6px; font-size: 52px; line-height: .95; font-weight: 900; letter-spacing: .02em; }
+  #start h1 span { color: #ff3b3b; }
+  #start p { margin: 14px 0; font-size: 17px; line-height: 1.45; color: #d6d8e2; }
+  #start b { color: #ffd23f; }
+  #play { margin-top: 10px; padding: 16px 46px; font-size: 22px; font-weight: 900; letter-spacing: .12em;
+    color: #fff; background: linear-gradient(180deg, #ff4b4b, #c4121f); border: 0; border-radius: 999px;
+    cursor: pointer; box-shadow: 0 10px 30px rgba(255,40,40,.45); }
+  #play:active { transform: scale(.96); }
+  #err { display: none; position: fixed; inset: 0; align-items: center; justify-content: center; color: #fff;
+    text-align: center; padding: 30px; font-size: 18px; background: #0b0b0f; }
+</style>
+<!-- Three.js (la libreria per il 3D) viene caricata da internet -->
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="hud"><div id="scoreBox"><div class="lbl">DANNI</div><div id="score">0</div><div id="stats">Colpi 0 · Critici 0</div></div></div>
+<div id="pops"></div>
+<div id="flash"></div>
+<div id="hint">Clicca sul sacco per colpire · i bersagli luminosi valgono +3</div>
+<div id="start"><div class="card">
+  <h1>SACCO DA<br><span>BOXE</span></h1>
+  <p>Clicca (o tocca) un punto del sacco per tirare un pugno: ogni colpo vale <b>+1</b>.</p>
+  <p>Ogni tanto compare un <b>bersaglio luminoso</b>: colpiscilo prima che sparisca e fai <b>+3</b>.</p>
+  <button id="play">INIZIA</button>
+</div></div>
+<div id="err">Non riesco a caricare il gioco.<br>Controlla di essere connesso a internet e ricarica la pagina.</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+// =====================================================================
+//  IMPOSTAZIONI DEL GIOCO (puoi cambiarle!)
+// =====================================================================
+const PUNTI_COLPO = 1;          // punti per un colpo normale
+const PUNTI_CRITICO = 3;        // punti per un colpo sul bersaglio
+const DURATA_BERSAGLIO = 2.6;   // secondi prima che il bersaglio sparisca
+const ATTESA_MIN = 1.4;         // attesa minima tra un bersaglio e l'altro (s)
+const ATTESA_MAX = 3.2;         // attesa massima (s)
+
+// =====================================================================
+//  SCENA, CAMERA, RENDERER
+// =====================================================================
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0c0b10);
+scene.fog = new THREE.Fog(0x0c0b10, 5.5, 13);
+
+const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.03, 40);
+const CAM_POS = new THREE.Vector3(0, 1.55, 2.75);
+const LOOK_AT = new THREE.Vector3(0, 1.45, 0);
+camera.position.copy(CAM_POS);
+camera.lookAt(LOOK_AT);
+
+// =====================================================================
+//  TEXTURE DISEGNATE COL CODICE
+// =====================================================================
+function canvasTex(w, h, draw, repeatX = 1, repeatY = 1, srgb = true) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(repeatX, repeatY);
+  t.anisotropy = 8;
+  return t;
+}
+function noise(ctx, w, h, amount, alpha = 1) {
+  const img = ctx.getImageData(0, 0, w, h), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const n = (Math.random() - 0.5) * amount;
+    d[i] += n; d[i + 1] += n; d[i + 2] += n; d[i + 3] = 255 * alpha;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+// cuoio del sacco
+const leatherTex = canvasTex(1024, 1024, (g, w, h) => {
+  const grd = g.createLinearGradient(0, 0, 0, h);
+  grd.addColorStop(0, '#7d0d12'); grd.addColorStop(0.5, '#a3141b'); grd.addColorStop(1, '#7a0c11');
+  g.fillStyle = grd; g.fillRect(0, 0, w, h);
+  noise(g, w, h, 22);
+  // cuciture verticali
+  g.strokeStyle = 'rgba(255,215,200,.55)'; g.lineWidth = 3; g.setLineDash([10, 9]);
+  for (const x of [0.125, 0.375, 0.625, 0.875]) {
+    g.beginPath(); g.moveTo(x * w - 7, 0); g.lineTo(x * w - 7, h); g.stroke();
+    g.beginPath(); g.moveTo(x * w + 7, 0); g.lineTo(x * w + 7, h); g.stroke();
+  }
+  g.setLineDash([]);
+  g.fillStyle = 'rgba(0,0,0,.25)';
+  for (const x of [0.125, 0.375, 0.625, 0.875]) g.fillRect(x * w - 2, 0, 4, h);
+  // fasce nere con scritta
+  for (const [y0, y1] of [[0.10, 0.20], [0.80, 0.90]]) {
+    g.fillStyle = '#121214'; g.fillRect(0, y0 * h, w, (y1 - y0) * h);
+    g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 3; g.setLineDash([8, 8]);
+    g.beginPath(); g.moveTo(0, y0 * h + 8); g.lineTo(w, y0 * h + 8); g.stroke();
+    g.beginPath(); g.moveTo(0, y1 * h - 8); g.lineTo(w, y1 * h - 8); g.stroke();
+    g.setLineDash([]);
+  }
+  g.font = '900 64px Arial Black, Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#ffffff';
+  for (const x of [0, 0.5, 1]) g.fillText('HEAVY BAG', x * w, 0.15 * h);
+  g.fillStyle = '#ff3b3b';
+  for (const x of [0.25, 0.75]) g.fillText('PRO BOXING', x * w, 0.85 * h);
+});
+const leatherBump = canvasTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#808080'; g.fillRect(0, 0, w, h); noise(g, w, h, 70);
+}, 1, 1, false);
+
+// mattoni della palestra
+const brickTex = canvasTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#1c1715'; g.fillRect(0, 0, w, h);
+  const rows = 8, bh = h / rows, bw = w / 4;
+  for (let r = 0; r < rows; r++) {
+    const off = (r % 2) * bw / 2;
+    for (let c = -1; c < 5; c++) {
+      const v = 55 + Math.random() * 35;
+      g.fillStyle = `rgb(${v * 0.95 + 12},${v * 0.62},${v * 0.52})`;
+      g.fillRect(c * bw + off + 4, r * bh + 4, bw - 8, bh - 8);
+    }
+  }
+  noise(g, w, h, 30);
+}, 7, 3);
+
+// pavimento in gomma
+const floorTex = canvasTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#1f1f25'; g.fillRect(0, 0, w, h);
+  noise(g, w, h, 18);
+  g.strokeStyle = '#111115'; g.lineWidth = 6;
+  for (let i = 0; i <= 2; i++) {
+    g.beginPath(); g.moveTo(i * w / 2, 0); g.lineTo(i * w / 2, h); g.stroke();
+    g.beginPath(); g.moveTo(0, i * h / 2); g.lineTo(w, i * h / 2); g.stroke();
+  }
+}, 12, 12);
+
+// poster sul muro
+const posterTex = canvasTex(512, 768, (g, w, h) => {
+  g.fillStyle = '#121216'; g.fillRect(0, 0, w, h);
+  g.strokeStyle = '#ffd23f'; g.lineWidth = 14; g.strokeRect(26, 26, w - 52, h - 52);
+  g.textAlign = 'center'; g.fillStyle = '#ffffff';
+  g.font = '900 120px Arial Black, Arial, sans-serif'; g.fillText('BOXING', w / 2, 250);
+  g.fillStyle = '#ff3b3b'; g.font = '900 150px Arial Black, Arial, sans-serif'; g.fillText('CLUB', w / 2, 420);
+  g.fillStyle = '#ffd23f'; g.font = '800 44px Arial, sans-serif'; g.fillText('ALLENATI DURO', w / 2, 560);
+  g.fillStyle = '#9aa0b4'; g.font = '700 32px Arial, sans-serif'; g.fillText('dal lunedì al sabato', w / 2, 630);
+}, 1, 1);
+
+// =====================================================================
+//  PALESTRA
+// =====================================================================
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30),
+  new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.9 }));
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+
+const wallMat = new THREE.MeshStandardMaterial({ map: brickTex, roughness: 0.95 });
+const backWall = new THREE.Mesh(new THREE.PlaneGeometry(14, 6), wallMat);
+backWall.position.set(0, 3, -2.4);
+backWall.receiveShadow = true;
+scene.add(backWall);
+for (const s of [-1, 1]) {
+  const side = new THREE.Mesh(new THREE.PlaneGeometry(10, 6), wallMat);
+  side.position.set(3.6 * s, 3, 1.5);
+  side.rotation.y = -s * Math.PI / 2;
+  scene.add(side);
+}
+const poster = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.35),
+  new THREE.MeshStandardMaterial({ map: posterTex, roughness: 0.7 }));
+poster.position.set(1.55, 2.0, -2.38);
+scene.add(poster);
+
+const beam = new THREE.Mesh(new THREE.BoxGeometry(9, 0.22, 0.26),
+  new THREE.MeshStandardMaterial({ color: 0x2a2a30, metalness: 0.6, roughness: 0.45 }));
+beam.position.set(0, 3.2, 0);
+scene.add(beam);
+
+// =====================================================================
+//  LUCI
+// =====================================================================
+scene.add(new THREE.HemisphereLight(0xaab4ff, 0x2a1a10, 0.55));
+const spot = new THREE.SpotLight(0xffe2b8, 95, 0, 0.52, 0.55, 1.6);
+spot.position.set(0.9, 4.3, 2.1);
+spot.target.position.set(0, 1.3, 0);
+spot.castShadow = true;
+spot.shadow.mapSize.set(1024, 1024);
+spot.shadow.bias = -0.0004;
+scene.add(spot, spot.target);
+const rim = new THREE.PointLight(0x5a7dff, 14, 8, 1.6);
+rim.position.set(-1.6, 2.3, -1.2);
+scene.add(rim);
+const fill = new THREE.DirectionalLight(0xffffff, 0.45);
+fill.position.set(0, 2, 4);
+scene.add(fill);
+
+// =====================================================================
+//  SACCO DA BOXE
+// =====================================================================
+const BAG_R = 0.33, BAG_H = 1.25;
+const PIVOT_Y = 3.08, CHAIN = 0.88;
+const pivot = new THREE.Group();
+pivot.position.set(0, PIVOT_Y, 0);
+scene.add(pivot);
+
+const bagGeo = new THREE.CylinderGeometry(BAG_R, BAG_R, BAG_H, 72, 30, false);
+{ // bordi leggermente arrotondati
+  const p = bagGeo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i) / (BAG_H / 2);
+    const k = 1 - 0.07 * Math.pow(Math.abs(y), 8);
+    p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k);
+  }
+  bagGeo.computeVertexNormals();
+}
+const BAG_ORIG = Float32Array.from(bagGeo.attributes.position.array);
+const BAG_NORM = Float32Array.from(bagGeo.attributes.normal.array);
+const leatherMat = new THREE.MeshStandardMaterial({ map: leatherTex, bumpMap: leatherBump, bumpScale: 1.2, roughness: 0.5 });
+const capMat = new THREE.MeshStandardMaterial({ color: 0x1a1214, roughness: 0.6 });
+const bag = new THREE.Mesh(bagGeo, [leatherMat, capMat, capMat]);
+bag.position.y = -CHAIN - BAG_H / 2;
+bag.castShadow = true;
+pivot.add(bag);
+
+// cinghie e catena
+const strapMat = new THREE.MeshStandardMaterial({ color: 0x15151a, roughness: 0.6 });
+const metalMat = new THREE.MeshStandardMaterial({ color: 0xbfc3cc, metalness: 0.9, roughness: 0.3 });
+const ringY = -CHAIN + 0.36;
+for (let i = 0; i < 4; i++) {
+  const a = i * Math.PI / 2 + Math.PI / 4;
+  const top = new THREE.Vector3(0, ringY, 0);
+  const bot = new THREE.Vector3(Math.sin(a) * BAG_R * 0.9, -CHAIN, Math.cos(a) * BAG_R * 0.9);
+  const len = top.distanceTo(bot);
+  const strap = new THREE.Mesh(new THREE.BoxGeometry(0.035, len, 0.008), strapMat);
+  strap.position.copy(top).add(bot).multiplyScalar(0.5);
+  strap.lookAt(bot.clone().add(new THREE.Vector3(0, 0, 0)));
+  strap.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), top.clone().sub(bot).normalize());
+  strap.castShadow = true;
+  pivot.add(strap);
+}
+for (let i = 0; i < 7; i++) {
+  const link = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.008, 8, 16), metalMat);
+  link.position.y = ringY + 0.03 + i * 0.045;
+  link.rotation.y = (i % 2) * Math.PI / 2;
+  link.castShadow = true;
+  pivot.add(link);
+}
+const hook = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.01, 8, 20), metalMat);
+hook.position.y = ringY;
+hook.rotation.x = Math.PI / 2;
+pivot.add(hook);
+
+// secondo sacco sullo sfondo (solo decorazione)
+const bag2 = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 1.15, 40), new THREE.MeshStandardMaterial({ color: 0x23232b, roughness: 0.6 }));
+bag2.position.set(-2.3, 1.55, -1.5);
+bag2.castShadow = true;
+scene.add(bag2);
+const chain2 = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 1.1), metalMat);
+chain2.position.set(-2.3, 2.65, -1.5);
+scene.add(chain2);
+
+// fisica del pendolo
+const swing = { ax: 0, az: 0, ay: 0, vx: 0, vz: 0, vy: 0 };
+const L_EFF = CHAIN + BAG_H / 2;
+
+// ammaccature
+const dents = [];
+function updateDents(dt) {
+  if (!dents.length) return;
+  const pos = bagGeo.attributes.position;
+  const arr = pos.array;
+  arr.set(BAG_ORIG);
+  for (let k = dents.length - 1; k >= 0; k--) {
+    const d = dents[k];
+    d.t += dt;
+    const s = d.t < 0.035 ? d.s * (d.t / 0.035) : d.s * Math.exp(-(d.t - 0.035) * 9);
+    if (d.t > 0.7) { dents.splice(k, 1); continue; }
+    const r2 = d.r * d.r;
+    for (let i = 0; i < pos.count; i++) {
+      const x = BAG_ORIG[i * 3], y = BAG_ORIG[i * 3 + 1], z = BAG_ORIG[i * 3 + 2];
+      const dx = x - d.p.x, dy = y - d.p.y, dz = z - d.p.z;
+      const dist2 = dx * dx + dy * dy + dz * dz;
+      if (dist2 > r2 * 6) continue;
+      const rl = Math.hypot(x, z);
+      if (rl < 1e-4) continue;
+      const f = s * Math.exp(-dist2 / r2);
+      arr[i * 3] -= (x / rl) * f;
+      arr[i * 3 + 2] -= (z / rl) * f;
+    }
+  }
+  pos.needsUpdate = true;
+  if (dents.length) bagGeo.computeVertexNormals();
+  else { bagGeo.attributes.normal.array.set(BAG_NORM); bagGeo.attributes.normal.needsUpdate = true; }
+}
+
+// =====================================================================
+//  BERSAGLI CRITICI
+// =====================================================================
+const targetTex = canvasTex(256, 256, (g, w, h) => {
+  const cx = w / 2, cy = h / 2;
+  const glow = g.createRadialGradient(cx, cy, 10, cx, cy, w / 2);
+  glow.addColorStop(0, 'rgba(255,230,120,.95)'); glow.addColorStop(0.55, 'rgba(255,150,0,.55)'); glow.addColorStop(1, 'rgba(255,120,0,0)');
+  g.fillStyle = glow; g.fillRect(0, 0, w, h);
+  for (const [r, c] of [[0.40, '#ff8a00'], [0.31, '#fff3c4'], [0.23, '#ff5a00'], [0.14, '#fff3c4']]) {
+    g.beginPath(); g.arc(cx, cy, r * w, 0, Math.PI * 2); g.fillStyle = c; g.fill();
+  }
+  // stellina al centro
+  g.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const rr = i % 2 ? 0.045 * w : 0.105 * w, a = -Math.PI / 2 + i * Math.PI / 5;
+    g.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+  }
+  g.closePath(); g.fillStyle = '#ff2d2d'; g.fill();
+}, 1, 1);
+targetTex.wrapS = targetTex.wrapT = THREE.ClampToEdgeWrapping;
+
+function ringTexture() {
+  const t = canvasTex(256, 256, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    g.beginPath(); g.arc(w / 2, h / 2, 0.227 * w, 0, Math.PI * 2);
+    g.strokeStyle = '#ffffff'; g.lineWidth = 9; g.stroke();
+  }, 1, 1);
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
+}
+
+const TARGET_SIZE = 0.2;
+const targets = [];
+let nextTargetIn = 1.5;
+
+function spawnTarget() {
+  // direzione verso la camera, nelle coordinate del sacco
+  bag.updateWorldMatrix(true, false);
+  const camLocal = bag.worldToLocal(camera.position.clone());
+  const phiFront = Math.atan2(camLocal.x, camLocal.z);
+  let phi, y, ok = false;
+  for (let tries = 0; tries < 12 && !ok; tries++) {
+    phi = phiFront + (Math.random() * 2 - 1) * 0.72;
+    y = (Math.random() * 2 - 1) * BAG_H * 0.33;
+    ok = targets.every(t => Math.hypot((t.phi - phi) * BAG_R, t.y - y) > TARGET_SIZE * 1.3);
+  }
+  if (!ok) return;
+  const R = BAG_R + 0.006, th = TARGET_SIZE / R;
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(R, R, TARGET_SIZE, 16, 1, true, phi - th / 2, th),
+    new THREE.MeshBasicMaterial({ map: targetTex, transparent: true, depthWrite: false, side: THREE.FrontSide, toneMapped: false, opacity: 0 }));
+  const R2 = BAG_R + 0.01, big = TARGET_SIZE * 2.2, th2 = big / R2;
+  const rTex = ringTexture();
+  const ring = new THREE.Mesh(new THREE.CylinderGeometry(R2, R2, big, 24, 1, true, phi - th2 / 2, th2),
+    new THREE.MeshBasicMaterial({ map: rTex, transparent: true, depthWrite: false, toneMapped: false, color: 0xffd23f }));
+  disc.position.y = ring.position.y = y;
+  bag.add(disc, ring);
+  const center = new THREE.Vector3(Math.sin(phi) * BAG_R, y, Math.cos(phi) * BAG_R);
+  targets.push({ disc, ring, rTex, phi, y, center, age: 0, dying: 0 });
+  sfx.blip();
+}
+
+function removeTarget(t) {
+  bag.remove(t.disc, t.ring);
+  t.disc.geometry.dispose(); t.ring.geometry.dispose(); t.rTex.dispose();
+  t.disc.material.dispose(); t.ring.material.dispose();
+  targets.splice(targets.indexOf(t), 1);
+}
+
+function updateTargets(dt, time) {
+  nextTargetIn -= dt;
+  if (nextTargetIn <= 0 && targets.filter(t => !t.dying).length < 2) {
+    spawnTarget();
+    nextTargetIn = ATTESA_MIN + Math.random() * (ATTESA_MAX - ATTESA_MIN);
+  }
+  for (const t of [...targets]) {
+    t.age += dt;
+    const life = t.age / DURATA_BERSAGLIO;
+    if (t.dying) {
+      t.dying += dt;
+      const k = t.dying / 0.25;
+      t.disc.material.opacity = Math.max(0, 1 - k);
+      t.ring.material.opacity = 0;
+      t.disc.scale.set(1 + k * 0.4, 1 + k * 0.4, 1 + k * 0.4);
+      if (k >= 1) removeTarget(t);
+      continue;
+    }
+    t.disc.material.opacity = Math.min(1, t.age / 0.15) * (0.85 + 0.15 * Math.sin(time * 14));
+    const rep = 0.45 + 0.55 * Math.min(1, life);
+    t.rTex.repeat.set(rep, rep);
+    t.rTex.offset.set((1 - rep) / 2, (1 - rep) / 2);
+    t.ring.material.opacity = Math.min(1, t.age / 0.2) * 0.9;
+    if (life >= 1) t.dying = 0.0001;
+  }
+}
+
+// =====================================================================
+//  GUANTONI
+// =====================================================================
+const gloveMat = new THREE.MeshPhysicalMaterial({ color: 0xc8102e, roughness: 0.38, clearcoat: 0.7, clearcoatRoughness: 0.25 });
+const cuffMat = new THREE.MeshPhysicalMaterial({ color: 0x9e0c24, roughness: 0.45, clearcoat: 0.4 });
+const bandMat = new THREE.MeshStandardMaterial({ color: 0xf3f3f3, roughness: 0.5 });
+const armMat = new THREE.MeshStandardMaterial({ color: 0x1c1c24, roughness: 0.75, side: THREE.DoubleSide });
+const UP = new THREE.Vector3(0, 1, 0);
+function updateArm(g) {
+  const shoulder = camera.localToWorld(new THREE.Vector3(g.side * 0.34, -0.55, 0.2));
+  const wrist = g.group.localToWorld(new THREE.Vector3(0, 0, -0.19));
+  const dir = shoulder.clone().sub(wrist);
+  const len = dir.length();
+  g.arm.position.copy(wrist).addScaledVector(dir, 0.5);
+  g.arm.quaternion.setFromUnitVectors(UP, dir.normalize());
+  g.arm.scale.set(1, len, 1);
+}
+
+function makeGlove(side) { // side: -1 sinistro, +1 destro. Le nocche guardano verso +z
+  const g = new THREE.Group();
+  const fist = new THREE.Mesh(new THREE.SphereGeometry(0.1, 36, 26), gloveMat);
+  fist.scale.set(1.0, 0.9, 1.18);
+  const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.034, 0.075, 8, 16), gloveMat);
+  thumb.position.set(side * 0.084, -0.022, 0.012);
+  thumb.rotation.set(Math.PI / 2 - 0.25, 0, -side * 0.25);
+  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.083, 0.072, 0.15, 28), cuffMat);
+  cuff.rotation.x = Math.PI / 2;
+  cuff.position.z = -0.15;
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.086, 0.04, 28), bandMat);
+  band.rotation.x = Math.PI / 2;
+  band.position.z = -0.17;
+  for (const m of [fist, thumb, cuff, band]) { m.castShadow = true; g.add(m); }
+  scene.add(g);
+  const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.075, 1, 20, 1, true), armMat);
+  arm.castShadow = true;
+  scene.add(arm);
+  return { group: g, arm, side, state: 'idle', t: 0, from: new THREE.Vector3(), to: new THREE.Vector3(),
+           aim: new THREE.Vector3(), rest: new THREE.Vector3(), hit: null, phase: side > 0 ? 0 : 1.7 };
+}
+const gloves = [makeGlove(-1), makeGlove(1)];
+const OUT_T = 0.085, HOLD_T = 0.035, BACK_T = 0.17;
+
+function updateRestPositions() {
+  const depth = 0.8;
+  const vfov = THREE.MathUtils.degToRad(camera.fov);
+  const halfH = Math.tan(vfov / 2) * depth;
+  const halfW = halfH * camera.aspect;
+  const gx = Math.min(0.22, halfW * 0.6);
+  const gy = -halfH * 0.47;
+  for (const g of gloves) {
+    camera.updateMatrixWorld();
+    g.rest.copy(camera.localToWorld(new THREE.Vector3(g.side * gx, gy, -depth)));
+  }
+}
+
+function easeOut(x) { return 1 - (1 - x) * (1 - x); }
+function easeInOut(x) { return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; }
+
+const tmpV = new THREE.Vector3();
+function updateGloves(dt, time) {
+  for (const g of gloves) {
+    const idle = tmpV.copy(g.rest).add(new THREE.Vector3(0, Math.sin(time * 3.2 + g.phase) * 0.012, Math.cos(time * 3.2 + g.phase) * 0.008));
+    const G = g.group;
+    if (g.state === 'idle') {
+      G.position.lerp(idle, 1 - Math.exp(-dt * 18));
+      G.lookAt(LOOK_AT.x + g.side * 0.05, LOOK_AT.y, LOOK_AT.z);
+      G.rotateZ(-g.side * 0.35);
+      G.scale.set(1, 1, 1);
+      continue;
+    }
+    g.t += dt;
+    if (g.state === 'out') {
+      const u = Math.min(1, g.t / OUT_T);
+      const e = easeOut(u);
+      G.position.lerpVectors(g.from, g.to, e);
+      G.position.y += Math.sin(u * Math.PI) * 0.025;
+      G.lookAt(g.aim);
+      G.rotateZ(-g.side * (0.35 - 0.9 * e));   // rotazione del pugno (a cavatappi)
+      if (u >= 1) {
+        g.state = 'hold'; g.t = 0;
+        if (g.hit) impact(g.hit); else sfx.whiff();
+      }
+    } else if (g.state === 'hold') {
+      const sq = 1 - 0.14 * Math.sin(Math.min(1, g.t / HOLD_T) * Math.PI);
+      G.scale.set(1 + (1 - sq) * 0.6, 1 + (1 - sq) * 0.6, sq);
+      if (g.t >= HOLD_T) { g.state = 'back'; g.t = 0; g.from.copy(G.position); G.scale.set(1, 1, 1); }
+    } else if (g.state === 'back') {
+      const u = Math.min(1, g.t / BACK_T);
+      G.position.lerpVectors(g.from, idle, easeInOut(u));
+      G.lookAt(g.aim.clone().lerp(LOOK_AT, u));
+      G.rotateZ(-g.side * (-0.55 + 0.9 * u));
+      if (u >= 1) g.state = 'idle';
+    }
+  }
+  for (const g of gloves) { g.group.updateMatrixWorld(); updateArm(g); }
+}
+
+// =====================================================================
+//  PUNTEGGIO E INTERFACCIA
+// =====================================================================
+let score = 0, hits = 0, crits = 0, started = false;
+const scoreEl = document.getElementById('score');
+const statsEl = document.getElementById('stats');
+const popsEl = document.getElementById('pops');
+const flashEl = document.getElementById('flash');
+
+function addScore(n, isCrit) {
+  score += n; hits++; if (isCrit) crits++;
+  scoreEl.textContent = score;
+  statsEl.textContent = `Colpi ${hits} · Critici ${crits}`;
+  scoreEl.classList.remove('bump', 'crit');
+  void scoreEl.offsetWidth;
+  scoreEl.classList.add('bump');
+  if (isCrit) scoreEl.classList.add('crit');
+  setTimeout(() => scoreEl.classList.remove('bump'), 90);
+  setTimeout(() => scoreEl.classList.remove('crit'), 450);
+}
+
+function popText(worldPos, html, cls) {
+  const p = worldPos.clone().project(camera);
+  const el = document.createElement('div');
+  el.className = 'pop ' + cls;
+  el.innerHTML = html;
+  el.style.left = ((p.x + 1) / 2 * window.innerWidth) + 'px';
+  el.style.top = ((1 - p.y) / 2 * window.innerHeight) + 'px';
+  popsEl.appendChild(el);
+  setTimeout(() => el.remove(), 1300);
+}
+
+// =====================================================================
+//  EFFETTI: SCINTILLE, BAGLIORE, SCOSSONE
+// =====================================================================
+const MAXP = 400;
+const pGeo = new THREE.BufferGeometry();
+const pPos = new Float32Array(MAXP * 3), pCol = new Float32Array(MAXP * 3);
+pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+const dotTex = canvasTex(64, 64, (g, w, h) => {
+  const r = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.4, 'rgba(255,255,255,.6)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, w, h);
+}, 1, 1);
+const particles = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.035, map: dotTex, vertexColors: true,
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+particles.frustumCulled = false;
+scene.add(particles);
+const pData = Array.from({ length: MAXP }, () => ({ life: 0, max: 1, v: new THREE.Vector3(), c: new THREE.Color() }));
+let pNext = 0;
+function burst(pos, normal, n, palette, speed) {
+  for (let i = 0; i < n; i++) {
+    const k = pNext; pNext = (pNext + 1) % MAXP;
+    const d = pData[k];
+    d.life = d.max = 0.35 + Math.random() * 0.45;
+    d.v.copy(normal).multiplyScalar(speed * (0.4 + Math.random()))
+      .add(new THREE.Vector3((Math.random() - .5), (Math.random() - .3), (Math.random() - .5)).multiplyScalar(speed * 1.1));
+    d.c.set(palette[(Math.random() * palette.length) | 0]);
+    pPos[k * 3] = pos.x; pPos[k * 3 + 1] = pos.y; pPos[k * 3 + 2] = pos.z;
+  }
+}
+function updateParticles(dt) {
+  for (let k = 0; k < MAXP; k++) {
+    const d = pData[k];
+    if (d.life <= 0) { pCol[k * 3] = pCol[k * 3 + 1] = pCol[k * 3 + 2] = 0; continue; }
+    d.life -= dt;
+    d.v.y -= 4.5 * dt;
+    d.v.multiplyScalar(Math.exp(-dt * 2.5));
+    pPos[k * 3] += d.v.x * dt; pPos[k * 3 + 1] += d.v.y * dt; pPos[k * 3 + 2] += d.v.z * dt;
+    const a = Math.max(0, d.life / d.max);
+    pCol[k * 3] = d.c.r * a; pCol[k * 3 + 1] = d.c.g * a; pCol[k * 3 + 2] = d.c.b * a;
+  }
+  pGeo.attributes.position.needsUpdate = true;
+  pGeo.attributes.color.needsUpdate = true;
+}
+
+const glowMat = new THREE.SpriteMaterial({ map: dotTex, color: 0xffffff, transparent: true, depthWrite: false,
+  blending: THREE.AdditiveBlending, toneMapped: false, opacity: 0 });
+const glow = new THREE.Sprite(glowMat);
+scene.add(glow);
+let glowT = 1;
+
+let shake = 0, hitstop = 0, fovKick = 0;
+
+// =====================================================================
+//  SUONI (sintetizzati, nessun file da scaricare)
+// =====================================================================
+let actx = null;
+function audioInit() {
+  if (actx) return;
+  try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { actx = null; }
+}
+function noiseBuf(dur) {
+  const b = actx.createBuffer(1, Math.floor(actx.sampleRate * dur), actx.sampleRate);
+  const d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return b;
+}
+function env(g, t0, peak, a, dcy) {
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(peak, t0 + a);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + a + dcy);
+}
+const sfx = {
+  thud(strong) {
+    if (!actx) return;
+    const t = actx.currentTime;
+    const o = actx.createOscillator(), og = actx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(strong ? 150 : 130, t);
+    o.frequency.exponentialRampToValueAtTime(42, t + 0.16);
+    env(og, t, strong ? 1.0 : 0.8, 0.004, strong ? 0.28 : 0.2);
+    o.connect(og).connect(actx.destination); o.start(t); o.stop(t + 0.4);
+    const n = actx.createBufferSource(); n.buffer = noiseBuf(0.15);
+    const f = actx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1400;
+    const ng = actx.createGain(); env(ng, t, 0.6, 0.002, 0.09);
+    n.connect(f).connect(ng).connect(actx.destination); n.start(t);
+    const s = actx.createBufferSource(); s.buffer = noiseBuf(0.05);
+    const hf = actx.createBiquadFilter(); hf.type = 'bandpass'; hf.frequency.value = 2600; hf.Q.value = 0.8;
+    const sg = actx.createGain(); env(sg, t, 0.35, 0.001, 0.035);
+    s.connect(hf).connect(sg).connect(actx.destination); s.start(t);
+  },
+  crit() {
+    if (!actx) return;
+    const t = actx.currentTime;
+    for (const [fr, v] of [[1320, 0.22], [1980, 0.14], [2640, 0.08]]) {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = 'triangle'; o.frequency.value = fr;
+      env(g, t + 0.01, v, 0.004, 0.5);
+      o.connect(g).connect(actx.destination); o.start(t); o.stop(t + 0.6);
+    }
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(35, t + 0.4);
+    env(g, t, 0.7, 0.005, 0.45);
+    o.connect(g).connect(actx.destination); o.start(t); o.stop(t + 0.5);
+  },
+  whoosh() {
+    if (!actx) return;
+    const t = actx.currentTime;
+    const n = actx.createBufferSource(); n.buffer = noiseBuf(0.14);
+    const f = actx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.2;
+    f.frequency.setValueAtTime(500, t); f.frequency.exponentialRampToValueAtTime(1800, t + 0.1);
+    const g = actx.createGain(); env(g, t, 0.18, 0.04, 0.08);
+    n.connect(f).connect(g).connect(actx.destination); n.start(t);
+  },
+  whiff() {},
+  blip() {
+    if (!actx) return;
+    const t = actx.currentTime;
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(880, t); o.frequency.exponentialRampToValueAtTime(1500, t + 0.08);
+    env(g, t, 0.12, 0.005, 0.12);
+    o.connect(g).connect(actx.destination); o.start(t); o.stop(t + 0.2);
+  },
+};
+
+// =====================================================================
+//  COLPO: cosa succede quando il guantone tocca il sacco
+// =====================================================================
+function impact(hit) {
+  bag.updateWorldMatrix(true, false);
+  const p = bag.localToWorld(hit.local.clone());
+  const n = hit.localNormal.clone().transformDirection(bag.matrixWorld);
+  const crit = hit.target !== null;
+  if (crit && targets.includes(hit.target)) hit.target.dying = 0.0001;
+
+  // spinta sul sacco (più forte se colpisci in basso o sul critico)
+  const lever = THREE.MathUtils.clamp((PIVOT_Y - p.y) / L_EFF, 0.35, 1.3);
+  const k = (crit ? 0.95 : 0.5) * lever;
+  swing.vx += -hit.dir.z * k;
+  swing.vz += hit.dir.x * k * 0.8;
+  swing.vy += (p.x - pivot.position.x) * 2.5 * (crit ? 1.6 : 1);
+
+  dents.push({ p: hit.local.clone(), s: crit ? 0.075 : 0.05, r: crit ? 0.13 : 0.1, t: 0 });
+
+  if (crit) {
+    addScore(PUNTI_CRITICO, true);
+    popText(p, `+${PUNTI_CRITICO}<small>CRITICO!</small>`, 'c');
+    burst(p, n, 70, [0xffd23f, 0xff8a00, 0xffffff, 0xff4b2b], 2.6);
+    shake = 0.05; hitstop = 0.07; fovKick = 3;
+    flashEl.classList.remove('on'); void flashEl.offsetWidth; flashEl.classList.add('on');
+    sfx.thud(true); sfx.crit();
+    glowMat.color.set(0xffb020);
+  } else {
+    addScore(PUNTI_COLPO, false);
+    popText(p, `+${PUNTI_COLPO}`, 'n');
+    burst(p, n, 18, [0xffffff, 0xffe0c0, 0xff9a7a], 1.6);
+    shake = 0.022; hitstop = 0.025;
+    sfx.thud(false);
+    glowMat.color.set(0xffffff);
+  }
+  glow.position.copy(p).addScaledVector(n, 0.05);
+  glowT = 0;
+}
+
+// =====================================================================
+//  CLIC / TOCCO
+// =====================================================================
+const raycaster = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+
+function punchAt(clientX, clientY) {
+  ndc.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const res = raycaster.intersectObject(bag, false);
+  let hit = null, aimPoint, contact;
+  if (res.length) {
+    const h = res[0];
+    const local = bag.worldToLocal(h.point.clone());
+    let localNormal = h.face ? h.face.normal.clone() : new THREE.Vector3(local.x, 0, local.z).normalize();
+    // il bersaglio colpito (se c'è)
+    let target = null, best = TARGET_SIZE * 0.56;
+    for (const t of targets) {
+      if (t.dying) continue;
+      const d = t.center.distanceTo(local);
+      if (d < best) { best = d; target = t; }
+    }
+    hit = { local, localNormal, target, dir: raycaster.ray.direction.clone() };
+    const wn = localNormal.clone().transformDirection(bag.matrixWorld);
+    aimPoint = h.point.clone();
+    contact = h.point.clone().addScaledVector(wn, 0.105).addScaledVector(raycaster.ray.direction, -0.02);
+  } else {
+    aimPoint = raycaster.ray.at(2.2, new THREE.Vector3());
+    contact = raycaster.ray.at(1.25, new THREE.Vector3());
+  }
+  // sceglie il guantone: sinistro se colpisci a sinistra, destro se a destra
+  const wantSide = ndc.x < 0 ? -1 : 1;
+  let glove = gloves.find(g => g.side === wantSide && g.state === 'idle') || gloves.find(g => g.state === 'idle');
+  if (!glove) return;
+  glove.state = 'out'; glove.t = 0;
+  glove.from.copy(glove.group.position);
+  glove.to.copy(contact);
+  glove.aim.copy(aimPoint);
+  glove.hit = hit;
+  sfx.whoosh();
+}
+
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (!started) return;
+  audioInit();
+  punchAt(e.clientX, e.clientY);
+});
+
+document.getElementById('play').addEventListener('click', () => {
+  audioInit();
+  if (actx && actx.state === 'suspended') actx.resume();
+  started = true;
+  nextTargetIn = 1.2;
+  document.getElementById('start').style.display = 'none';
+});
+
+// =====================================================================
+//  RIDIMENSIONAMENTO (telefono in verticale o computer)
+// =====================================================================
+function onResize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  camera.aspect = w / h;
+  camera.fov = camera.aspect < 0.8 ? 68 : camera.aspect < 1.2 ? 60 : 52;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+  updateRestPositions();
+}
+window.addEventListener('resize', onResize);
+onResize();
+for (const g of gloves) g.group.position.copy(g.rest);
+
+// =====================================================================
+//  CICLO PRINCIPALE
+// =====================================================================
+const clock = new THREE.Clock();
+let time = 0;
+function loop() {
+  requestAnimationFrame(loop);
+  let dt = Math.min(clock.getDelta(), 0.05);
+  if (hitstop > 0) { hitstop -= dt; dt *= 0.06; }
+  time += dt;
+
+  // pendolo
+  const g = 9.8 / L_EFF;
+  swing.vx += (-g * Math.sin(swing.ax) - 0.9 * swing.vx) * dt;
+  swing.vz += (-g * Math.sin(swing.az) - 0.9 * swing.vz) * dt;
+  swing.vy += (-7 * swing.ay - 1.6 * swing.vy) * dt;
+  swing.ax = THREE.MathUtils.clamp(swing.ax + swing.vx * dt, -0.6, 0.6);
+  swing.az = THREE.MathUtils.clamp(swing.az + swing.vz * dt, -0.5, 0.5);
+  swing.ay += swing.vy * dt;
+  if (!started) swing.ax = 0.03 * Math.sin(time * 1.2);
+  pivot.rotation.set(swing.ax, swing.ay, swing.az);
+
+  updateDents(dt);
+  if (started) updateTargets(dt, time);
+  updateGloves(dt, time);
+  updateParticles(dt);
+
+  glowT += dt;
+  const gk = Math.min(1, glowT / 0.16);
+  glowMat.opacity = (1 - gk) * 0.9;
+  glow.scale.setScalar(0.12 + gk * 0.45);
+
+  // scossone della camera
+  shake *= Math.exp(-dt * 14);
+  fovKick *= Math.exp(-dt * 10);
+  camera.position.set(CAM_POS.x + (Math.random() - .5) * shake, CAM_POS.y + (Math.random() - .5) * shake, CAM_POS.z);
+  camera.lookAt(LOOK_AT);
+  const baseFov = camera.aspect < 0.8 ? 68 : camera.aspect < 1.2 ? 60 : 52;
+  camera.fov = baseFov - fovKick;
+  camera.updateProjectionMatrix();
+
+  renderer.render(scene, camera);
+}
+loop();
+window.__boxe = { get score() { return score; }, targets, spawnTarget, bag, camera, punchAt };
+</script>
+<script>
+  // se dopo qualche secondo il gioco non è partito (es. niente internet), mostra un messaggio
+  setTimeout(function () { if (!window.__boxe) document.getElementById('err').style.display = 'flex'; }, 6000);
+</script>
+</body>
+</html>
